@@ -216,3 +216,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node / pnpm
+node_modules/
+.pnpm-store/
+apps/web/dist/
+
+# CDK
+infra/cdk/cdk.out/

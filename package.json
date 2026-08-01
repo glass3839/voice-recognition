@@ -1,0 +1,11 @@
+{
+  "name": "voice-recognition",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -F web dev",
+    "build": "pnpm -r build",
+    "preview": "pnpm -F web preview",
+    "lint": "pnpm -F web lint",
+    "cdk": "pnpm -F cdk cdk"
+  }
+}
