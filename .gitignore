@@ -7,19 +7,22 @@ __pycache__/
 *.so
 
 # Distribution / packaging
+# 先頭に / を付けてリポジトリルート限定にしている。
+# 付けないと全階層に効き、infra/cdk/lib/ や apps/web/src/lib/ など
+# Node 側のソースディレクトリまで除外されてしまうため。
 .Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
+/build/
+/develop-eggs/
+/dist/
+/downloads/
+/eggs/
+/.eggs/
+/lib/
+/lib64/
+/parts/
+/sdist/
+/var/
+/wheels/
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -148,14 +151,16 @@ activemq-data/
 *.sage.py
 
 # Environments
+# .env.dev / .env.prod は CDK の非機密パラメータのため git 管理対象（設計書 §7.8）。
+# 下の .env は完全一致のみに効くので、それらは除外されない。
 .env
 .envrc
 .venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
+/env/
+/venv/
+/ENV/
+/env.bak/
+/venv.bak/
 
 # Spyder project settings
 .spyderproject
@@ -220,7 +225,27 @@ __marimo__/
 # Node / pnpm
 node_modules/
 .pnpm-store/
-apps/web/dist/
+# ビルド成果物は全階層で除外する。上の Python 用 /dist/ /build/ はルート限定にしたため、
+# ここで各パッケージ配下（apps/*/dist、packages/*/dist など）を改めて対象にする。
+# lib/ と違い、これらにソースを置くことはないので全階層で問題ない。
+dist/
+build/
 
 # CDK
 infra/cdk/cdk.out/
+
+# 検証用の映像素材
+# 放送用原盤は 1 本で数百MB〜数十GB になる。git は一度入れた大きなファイルを
+# 履歴から消せないため、リポジトリに入れない。docs/ 配下に置いて手元で使う。
+*.mxf
+*.mov
+*.mp4
+*.wav
+
+# Claude Code の会話ログの退避先
+# ~/.claude はコンテナ内にあるため devcontainer のリビルドで消える。
+# ワークスペースはバインドマウントなので、ここへ写しておけば残る。
+# 中身は作業内容がそのまま入った生ログのため、リポジトリには入れない。
+.claude-backup/
+
+.temp/

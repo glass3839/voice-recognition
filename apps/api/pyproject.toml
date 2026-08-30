@@ -1,0 +1,30 @@
+[project]
+name = "voice-recognition-api"
+version = "0.1.0"
+description = "字幕制作管理システム API（AWS Lambda）"
+requires-python = ">=3.14"
+
+# 実行時の依存はここに書かない。
+# boto3 は Lambda ランタイムに同梱されているため、デプロイパッケージに含めない。
+# third-party を追加する場合は、CDK 側のバンドル方法も併せて見直すこと。
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "boto3>=1.35",       # 型補完とローカル実行用（Lambda 側はランタイム同梱を使う）
+    "pytest>=8.0",
+    "moto[dynamodb,s3]>=5.0",
+    "requests>=2.32",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

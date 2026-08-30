@@ -14,13 +14,36 @@
       "version": "24"
     },
     "ghcr.io/devcontainers/features/aws-cli:1": {},
-    "ghcr.io/devcontainers/features/git:1": {}
+    "ghcr.io/devcontainers/features/git:1": {},
+    // CDK がコンテナイメージの Lambda（ffprobe）と ASR の GPU イメージを
+    // ビルドするために必要。docker-outside-of-docker ではなく in-docker を使う。
+    // 前者はホストの Docker を借りるため、コンテナ内とホストでパスが食い違い、
+    // CDK のイメージアセットのビルドが失敗する。
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false
+    }
   },
-  "postCreateCommand": "corepack enable && corepack prepare pnpm@latest --activate && npm install -g aws-cdk && curl -LsSf https://astral.sh/uv/install.sh | sh",
+  // 先頭の chown は Claude Code 用のボリューム（下の mounts）のため。
+  // 空の名前付きボリュームは root 所有で作られ、そのままでは vscode ユーザーが
+  // 書き込めない。2回目以降は所有者が既に正しいので実質何もしない。
+  //
+  // ffmpeg は手元で実素材を ffprobe にかけるため。--no-install-recommends を
+  // 付けないと GUI 関連まで入る（167 → 213 パッケージ）。probe の
+  // コンテナイメージ（apps/api/docker/probe/Dockerfile）とは別で、あちらは
+  // Lambda で動かすもの。こちらは開発者が手元で叩くためのもの。
+  //
+  // **qemu-user-static は入れない。** CDK のイメージは amd64 に固定してあり
+  // （ASR の GPU イメージが amd64 でしか動かないため）、arm64 のマシンでは
+  // エミュレーションが要るが、それはホスト側の Docker が提供している。
+  // arm64 機で qemu-user-static を削除して検証した結果、--no-cache を付けた
+  // amd64 ビルドが成功し、生成イメージ内の x86_64 版 ffprobe も実行できた。
+  // コンテナ内に入れても binfmt_misc がマウントされていないため使われない。
+  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && corepack enable && corepack prepare pnpm@latest --activate && npm install -g aws-cdk && curl -LsSf https://astral.sh/uv/install.sh | sh",
   "customizations": {
     "vscode": {
       "extensions": [
         "ms-python.python",
+        "charliermarsh.ruff",
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
         "amazonwebservices.aws-toolkit-vscode",
@@ -35,6 +58,13 @@
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/${localWorkspaceFolderBasename},type=bind,consistency=cached",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "mounts": [
-    "source=${localEnv:HOME}/.aws,target=/home/vscode/.aws,type=bind,consistency=cached"
+    "source=${localEnv:HOME}/.aws,target=/home/vscode/.aws,type=bind,consistency=cached",
+    // Claude Code の会話履歴と認証情報。**名前付きボリュームにする。**
+    // 既定ではコンテナのファイルシステム内に置かれるため、リビルドのたびに
+    // 消える（実際に消えた）。ボリュームはコンテナと寿命が別なので残る。
+    //
+    // ホストの ~/.claude をバインドしない。ホスト側でも Claude Code を使う場合に
+    // 設定と認証情報が混ざるため、コンテナ専用のボリュームとして分ける。
+    "source=voice-recognition-claude,target=/home/vscode/.claude,type=volume"
   ]
 }

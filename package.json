@@ -6,6 +6,11 @@
     "build": "pnpm -r build",
     "preview": "pnpm -F web preview",
     "lint": "pnpm -F web lint",
-    "cdk": "pnpm -F cdk cdk"
+    "cdk": "pnpm -F cdk cdk",
+    "cdk:diff": "pnpm -F cdk cdk diff -c env=dev",
+    "cdk:deploy": "pnpm -F cdk cdk deploy -c env=dev --all",
+    "cdk:destroy": "pnpm -F cdk cdk destroy -c env=dev --all",
+    "sync:env": "node scripts/sync-aws-env.mjs",
+    "image:push": "node scripts/push-image.mjs"
   }
 }

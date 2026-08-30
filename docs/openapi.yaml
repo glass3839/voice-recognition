@@ -1,0 +1,1131 @@
+openapi: 3.1.0
+
+# 字幕制作管理システム API 仕様
+#
+# このファイルが API 型の唯一の情報源（設計書 §6.1）。
+# ここから TypeScript の型（apps/web）と Pydantic モデル（apps/api）を生成する。
+# 手書きで二重定義しないこと。
+#
+# 命名は snake_case に統一する。cues.json（設計書 §5.6）が snake_case であり、
+# 保存形式とAPI表現を一致させるため。
+#
+# 用語は subtitle に統一（設計書 §9）。caption は使わない。
+# 同一言語字幕は Job.kind = "CC" で区別する。
+
+info:
+  title: Subtitling Workflow Management System API
+  version: 0.1.0
+  description: |
+    映像素材の搬入から字幕制作、納品までの工程を管理する API。
+
+    ## 認証
+
+    社内ユーザー向けエンドポイントは Cognito User Pool の ID トークンで認証する（設計書 §7）。
+    API Gateway 組み込みの Cognito Authorizer が JWT を検証し、
+    グループ判定と担当者判定は各 Lambda 内で行う（§7.4）。
+
+    外部クライアント向けエンドポイントは **Cognito 認証を必要とせず**、
+    リクエストヘッダで送られるトークンのみで検証する（§6.2 / §6.3）。
+
+    > **トークンを URL パスに置かないこと。** アクセスログ・メトリクス・
+    > エラー報告ツールにパスは平文で記録されるため、URL に含めると
+    > 閲覧権限を持つ全員にトークンが露出する。
+    > 搬入／納品ページの URL にはトークンが入るが（外部クライアントへ
+    > 渡す手段が URL しかないため）、そこから先の API 呼び出しは
+    > ページ内の JavaScript がヘッダに載せ替える。
+
+    ## 時間の表現
+
+    字幕の位置は**すべて整数のフレーム番号**で表す（§3.1）。
+    秒やタイムコード文字列では保持しない。ファイル先頭を 0 とする相対値。
+    原盤タイムコード上の位置は `start_tc_frame + start_frame` で求める（§3.1.2）。
+
+servers:
+  - url: https://api.example.com
+    description: TODO 実際のエンドポイントに置き換える
+
+tags:
+  - name: ingest
+    description: 素材搬入（§6.2）
+  - name: delivery
+    description: 納品（§6.3）
+  - name: assets
+    description: 素材管理
+  - name: jobs
+    description: 制作案件管理
+  - name: subtitles
+    description: 字幕データ
+
+security:
+  - cognitoIdToken: []
+
+paths:
+  # ---------------------------------------------------------------
+  # 素材搬入（§6.2）
+  # 外部クライアント搬入と内部ユーザー搬入で経路を分けない。
+  # 認証が必要なのはトークン発行の1点のみ。
+  # ---------------------------------------------------------------
+  /ingest/tokens:
+    post:
+      tags: [ingest]
+      summary: 搬入トークンを発行する
+      description: |
+        権限: administrators / production-managers（§7.3）
+
+        `ingest_method` によって有効期限のみを変える。処理内容は変えない（§6.2）。
+        - `CLIENT`: 72時間（メール送付後の猶予）
+        - `INTERNAL`: 24時間（発行後すぐ使用）
+
+        発行者の Cognito `sub` が `issued_by` に自動で記録される。
+      operationId: createIngestToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIngestTokenRequest'
+      responses:
+        '201':
+          description: 発行成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateIngestTokenResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /ingest/multipart/start:
+    post:
+      tags: [ingest]
+      summary: マルチパートアップロードを開始する
+      description: |
+        **Cognito 認証は不要。`X-Ingest-Token` ヘッダのトークンのみで検証する。**
+
+        放送用原盤は数GB〜数十GBに達するため、単一 PUT では実用に耐えない（§6.2）。
+
+        署名付き URL は Lambda 実行ロールの一時認証情報の寿命に縛られるため、
+        **全パート分を一括発行しない**。50パート程度ずつ返し、
+        進行に応じて `/multipart/urls` で追加取得する。
+      operationId: startMultipartUpload
+      security:
+        - ingestToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartMultipartUploadRequest'
+      responses:
+        '200':
+          description: 開始成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartMultipartUploadResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/TokenNotFound' }
+        '410': { $ref: '#/components/responses/TokenExpired' }
+
+  /ingest/multipart/urls:
+    post:
+      tags: [ingest]
+      summary: 署名付き URL を追加取得する
+      description: |
+        **Cognito 認証は不要。`X-Ingest-Token` ヘッダのトークンのみで検証する。**
+
+        アップロード中に署名付き URL が失効するため、進行に応じて追加発行する（§6.2）。
+      operationId: getMultipartUploadUrls
+      security:
+        - ingestToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetMultipartUrlsRequest'
+      responses:
+        '200':
+          description: 発行成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetMultipartUrlsResponse'
+        '404': { $ref: '#/components/responses/TokenNotFound' }
+        '410': { $ref: '#/components/responses/TokenExpired' }
+
+  /ingest/multipart/complete:
+    post:
+      tags: [ingest]
+      summary: マルチパートアップロードを完了する
+      description: |
+        **Cognito 認証は不要。`X-Ingest-Token` ヘッダのトークンのみで検証する。**
+
+        各パートの PUT レスポンスヘッダから取得した ETag を送る。
+
+        > ブラウザから ETag を読むには、S3 の CORS 設定で
+        > `ExposeHeaders` に `ETag` を含める必要がある。
+        > 設定漏れは最も頻出する事故で、必ずここで失敗する（§6.2）。
+
+        完了後、使用済みトークンは `used_at` を記録し再利用を拒否する。
+      operationId: completeMultipartUpload
+      security:
+        - ingestToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteMultipartUploadRequest'
+      responses:
+        '200':
+          description: 完了。このハンドラが前処理ワークフローを起動する（§4.1）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompleteMultipartUploadResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/TokenNotFound' }
+        '410': { $ref: '#/components/responses/TokenExpired' }
+
+  # ---------------------------------------------------------------
+  # 素材（Asset）
+  # ---------------------------------------------------------------
+  /assets:
+    get:
+      tags: [assets]
+      summary: 素材の一覧を取得する
+      description: |
+        権限: administrators / production-managers / reviewers。
+        subtitlers は自分が担当する Job に紐づく素材のみ（§7.3、Lambda 内で判定）。
+      operationId: listAssets
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AssetStatus' }
+        - name: client_name
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /assets/{asset_id}:
+    get:
+      tags: [assets]
+      summary: 素材の詳細を取得する
+      operationId: getAsset
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [assets]
+      summary: 素材を削除する
+      description: '権限: administrators のみ（§7.3）'
+      operationId: deleteAsset
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      responses:
+        '204': { description: 削除成功 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /assets/{asset_id}/ffoa:
+    put:
+      tags: [assets]
+      summary: 本編開始位置（FFOA）を設定する
+      description: |
+        権限: administrators / production-managers（§7.3）
+
+        **フレーム番号で指定する。タイムコード文字列は受け付けない。**
+        納品仕様書の「本編開始 01:00:00:00」を DF/NDF どちらで解釈するかで
+        108フレーム（約3.6秒）ずれ、以降の全字幕が同じだけずれる（§3.1.1）。
+        変換は UI 側が `drop_frame` を見て行い、API はフレーム番号のみ扱う。
+
+        設定すると Asset のステータスが `PENDING_FFOA` から `READY` に遷移する。
+      operationId: setAssetFfoa
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ffoa_frame]
+              properties:
+                ffoa_frame:
+                  type: integer
+                  minimum: 0
+                  description: ファイル先頭を 0 とする相対フレーム番号（§3.1.2）
+      responses:
+        '200':
+          description: 設定成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /assets/{asset_id}/jobs:
+    get:
+      tags: [jobs]
+      summary: 素材配下の案件を取得する
+      description: DynamoDB では PK=ASSET#<id> / SK begins_with JOB# の1クエリで取れる（§5.3）
+      operationId: listJobsByAsset
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [jobs]
+      summary: 案件を作成する
+      description: |
+        権限: administrators / production-managers（§7.3）
+
+        1本の素材から複数種類の字幕を並行制作する（§3.3）。
+      operationId: createJob
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateJobRequest' }
+      responses:
+        '201':
+          description: 作成成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------
+  # 案件（Job）
+  # ---------------------------------------------------------------
+  /jobs:
+    get:
+      tags: [jobs]
+      summary: 案件の一覧を取得する
+      description: |
+        GSI1（ステータス別・納期順）/ GSI2（担当者別）/ GSI3（クライアント別）に対応する（§5.2）。
+
+        subtitlers は自分が `assignee_id` の案件のみ取得できる（§7.3）。
+      operationId: listJobs
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobStatus' }
+        - name: assignee_id
+          in: query
+          schema: { type: string, description: Cognito の sub }
+        - name: due_before
+          in: query
+          schema: { type: string, format: date }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /jobs/{job_id}:
+    get:
+      tags: [jobs]
+      summary: 案件の詳細を取得する
+      operationId: getJob
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [jobs]
+      summary: 案件を更新する（担当割・納期）
+      description: '権限: administrators / production-managers（§7.3）'
+      operationId: updateJob
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateJobRequest' }
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /jobs/{job_id}/status:
+    put:
+      tags: [jobs]
+      summary: 案件のステータスを遷移させる
+      description: |
+        §4.3 の遷移表に従わない遷移は 409 で拒否する。
+
+        **`REJECTED` → `IN_PROGRESS` の差し戻し経路を必ず実装すること。**
+        校正は一発で通らない前提（§4.3）。
+
+        権限は遷移先による（§7.3）。
+        - `IN_REVIEW` → `COMPLETED` / `REJECTED`: reviewers 以上
+        - `EXPORTING` 以降: production-managers 以上
+      operationId: updateJobStatus
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: '#/components/schemas/JobStatus' }
+                comment:
+                  type: string
+                  description: 差し戻し理由など
+      responses:
+        '200':
+          description: 遷移成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 許可されていないステータス遷移
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /jobs/{job_id}/subtitles:
+    get:
+      tags: [subtitles]
+      summary: 字幕データを取得する
+      description: |
+        実体は S3 の `cues.json`（§3.4 / §5.5）。DynamoDB には正規化しない。
+        エディタは常に Job 全体をロードするため、cue 単位の部分取得は用意しない。
+      operationId: getSubtitles
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubtitleDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [subtitles]
+      summary: 字幕データを保存する
+      description: |
+        **全体を置き換える。** 部分更新は用意しない（§3.4）。
+
+        履歴は S3 バージョニングで賄うため、アプリ側で履歴テーブルを持たない。
+
+        権限: subtitlers は自分が `assignee_id` の Job のみ（§7.3）。
+        **Lambda 内で `assignee_id` と Cognito の `sub` を必ず照合すること。**
+        省略すると job_id を書き換えるだけで他人の案件を編集できる（§7.4）。
+      operationId: putSubtitles
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubtitleDocument' }
+      responses:
+        '200':
+          description: 保存成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version_id:
+                    type: string
+                    description: S3 バージョニングのバージョンID
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /jobs/{job_id}/exports:
+    post:
+      tags: [jobs]
+      summary: 書き出しを開始する
+      description: |
+        権限: administrators / production-managers（§7.3）
+
+        非同期処理。Job のステータスが `EXPORTING` に遷移する。
+      operationId: startExport
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [formats]
+              properties:
+                formats:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/DeliveryFormat' }
+      responses:
+        '202':
+          description: 受理。処理は非同期
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 書き出せる状態にない
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ---------------------------------------------------------------
+  # 納品（§6.3）
+  # 搬入と対称な構造。ただし納品トークンに一回性を持たせない。
+  # ---------------------------------------------------------------
+  /delivery/tokens:
+    post:
+      tags: [delivery]
+      summary: 納品トークンを発行する
+      description: |
+        権限: administrators / production-managers（§7.3）
+
+        S3 の署名付き URL を直接メールに貼らない（§6.3）。
+        SigV4 の署名付き URL は最大7日で、Lambda 発行なら実際には数時間で失効する。
+        発行後に失効させられず、ダウンロード実績も残らない。
+
+        代わりに自社ドメインの短い URL を送り、
+        実際の署名付き URL はダウンロード操作の都度発行する。
+      operationId: createDeliveryToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDeliveryTokenRequest' }
+      responses:
+        '201':
+          description: 発行成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateDeliveryTokenResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /delivery/files:
+    get:
+      tags: [delivery]
+      summary: 成果物の一覧を取得する
+      description: '**Cognito 認証は不要。`X-Ingest-Token` ヘッダのトークンのみで検証する。**'
+      operationId: listDeliveryFiles
+      security:
+        - deliveryToken: []
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DeliveryFile' }
+        '404': { $ref: '#/components/responses/TokenNotFound' }
+        '410': { $ref: '#/components/responses/TokenExpired' }
+
+  /delivery/download-url:
+    post:
+      tags: [delivery]
+      summary: ダウンロード用の署名付き URL を発行する
+      description: |
+        **Cognito 認証は不要。`X-Ingest-Token` ヘッダのトークンのみで検証する。**
+
+        数分の短命な URL を都度発行する。
+
+        > **納品トークンに一回性を持たせてはならない（§6.3）。**
+        > SRT・ARIB・ハードサブを複数回ダウンロードするため、
+        > 搬入の `used_at` ロジックをそのまま流用すると2ファイル目以降が落とせなくなる。
+
+        呼び出しごとに `download_count` と `last_downloaded_at` を更新する。
+      operationId: createDownloadUrl
+      security:
+        - deliveryToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_key]
+              properties:
+                file_key: { type: string }
+      responses:
+        '200':
+          description: 発行成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  download_url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/TokenNotFound' }
+        '410': { $ref: '#/components/responses/TokenExpired' }
+
+# TODO: 通知（Webhook）
+# OpenAPI 3.1 の webhooks フィールドで「納品完了を外部システムへ POST する」等を記述できる。
+# ただし通知機能の要否は設計書 §10.5 の未決事項のため、決定後に追加する。
+# ブラウザへのリアルタイム通知（AppSync Events / WebSocket）は OpenAPI の対象外で、
+# 記述するなら AsyncAPI が必要になる。
+
+components:
+  securitySchemes:
+    cognitoIdToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Cognito User Pool の ID トークン。
+        API Gateway 組み込みの Cognito Authorizer が署名を検証する（§7.4）。
+        ロールは `cognito:groups` クレームで判定する。
+
+    ingestToken:
+      type: apiKey
+      in: header
+      name: X-Ingest-Token
+      description: |
+        搬入トークン（§6.2）。UUIDv4 または 32バイト乱数。
+
+        外部クライアントは Cognito のアカウントを持たないため、これが唯一の資格情報になる。
+        **URL パスに置かないこと**（アクセスログに残る）。
+        搬入ページの JavaScript が URL から取り出し、以降はこのヘッダで送る。
+
+        検証時に `used_at` を確認し、使用済みなら拒否する（一回性あり）。
+
+    deliveryToken:
+      type: apiKey
+      in: header
+      name: X-Delivery-Token
+      description: |
+        納品トークン（§6.3）。搬入トークンと同じ扱いで、**URL パスに置かない**。
+
+        > **一回性を持たせてはならない。** SRT・ARIB・ハードサブを複数回
+        > ダウンロードするため、搬入の `used_at` ロジックを流用すると
+        > 2ファイル目以降が落とせなくなる。
+
+  parameters:
+    AssetId:
+      name: asset_id
+      in: path
+      required: true
+      schema: { type: string }
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: DynamoDB の LastEvaluatedKey を符号化したもの
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: リクエストが不正
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: 認証されていない
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: 権限がない
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: 対象が存在しない
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TokenNotFound:
+      description: トークンが存在しない、または使用済み
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TokenExpired:
+      description: トークンの有効期限が切れている
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    # --- 列挙（§4.2 / §4.3 / §2.3 / §5.1）---
+    AssetStatus:
+      type: string
+      description: 素材のステータス（§4.2）
+      enum:
+        - AWAITING_UPLOAD
+        - UPLOADING
+        - INGESTED
+        - PROCESSING
+        - PENDING_FFOA
+        - READY
+        - FAILED
+
+    JobStatus:
+      type: string
+      description: 案件のステータス（§4.3）
+      enum:
+        - UNASSIGNED
+        - ASSIGNED
+        - IN_PROGRESS
+        - IN_REVIEW
+        - REJECTED
+        - COMPLETED
+        - EXPORTING
+        - DELIVERED
+
+    JobKind:
+      type: string
+      description: |
+        制作する字幕の種類（§2.2）。
+        用語は subtitle に統一しているため、同一言語字幕は名詞を分けず `CC` で表す（§9）。
+      enum: [CC, TRANSLATION]
+
+    IngestMethod:
+      type: string
+      description: |
+        搬入経路の記録（§5.1）。**処理の分岐には使わない。**
+        有効期限の出し分けにのみ影響する（§6.2）。
+      enum: [CLIENT, INTERNAL]
+
+    DeliveryFormat:
+      type: string
+      description: |
+        納品形式（§2.3）。
+        `ARIB24` の実現方式は保留中（§10.1）。
+      enum: [SRT, VTT, TTML, CAP, MXF, ARIB24, HARDSUB]
+
+    # --- 素材 ---
+    Asset:
+      # 素材はライフサイクルの途中で項目が増えていく。
+      #   トークン発行時 → asset_id / client_name / status / ingest_method / created_at
+      #   アップロード開始 → original_filename / content_type / file_size
+      #   アップロード完了 → uploaded_at
+      #   前処理           → fps_* / drop_frame / start_tc_frame / duration_frames
+      #                     / width / height / proxy_key / audio_key
+      # したがって required は**どの段階でも必ずある項目だけ**に限る。
+      # fps_num などをここに入れると、搬入待ちの素材が仕様違反になる。
+      type: object
+      required: [asset_id, client_name, status, ingest_method, created_at]
+      properties:
+        asset_id: { type: string }
+        client_name: { type: string }
+        original_filename:
+          type: [string, 'null']
+          description: |
+            搬入時のファイル名を**加工せずそのまま**保持する（§5.5）。
+            日本語を含みうる。**画面表示と納品時のファイル名にはこちらを使う。**
+            S3 のキーは `assets/<asset_id>/master.<拡張子>` の形で半角英数のみで
+            別途組み立てるが、**内部用のため API では返さない**。
+        content_type:
+          type: string
+          description: アップロード時にブラウザが申告した MIME タイプ
+        file_size:
+          type: integer
+          format: int64
+          description: 原盤のバイト数。放送用原盤は数GB〜数十GBに達する
+        status: { $ref: '#/components/schemas/AssetStatus' }
+        fps_num:
+          type: integer
+          description: 29.97fps なら 30000
+          examples: [30000]
+        fps_den:
+          type: integer
+          description: 29.97fps なら 1001
+          examples: [1001]
+        drop_frame:
+          type: boolean
+          description: |
+            ドロップフレームか（§3.1.1）。**MediaConvert の Probe API で自動判別し、人手入力させない。**
+            DF と NDF はフレームレートの違いではなく番号の振り方の違い。
+            同じタイムコード文字列が 108 フレーム違うフレームを指す。
+            23.98fps / 25fps では常に false。
+        start_tc_frame:
+          type: integer
+          description: |
+            原盤の開始タイムコードをフレーム番号にしたもの（§3.1.2）。
+            放送用原盤は 01:00:00:00 や 10:00:00:00 から始まるのが慣例。
+            MediaConvert の Probe API で自動取得する。
+        duration_frames: { type: integer }
+        ffoa_frame:
+          type: [integer, 'null']
+          description: 本編開始位置。ファイル先頭を 0 とする相対フレーム番号
+        width:
+          type: integer
+          description: 映像の横幅（px）。前処理で自動取得する（§3.1.1）
+        height:
+          type: integer
+          description: 映像の高さ（px）。前処理で自動取得する（§3.1.1）
+        proxy_key:
+          type: string
+          description: 編集用プロキシ動画（H.264/MP4）の S3 キー（§3.2）
+        audio_key:
+          type: string
+          description: |
+            自動文字起こし用に抽出した音声（モノラル 16kHz WAV）の S3 キー。
+            波形データ（peaks.json）の生成元にもなる。
+        peaks_key:
+          type: string
+          description: |
+            波形データ（peaks JSON）の S3 キー（§3.2）。
+            **【未実装】波形抽出は前処理にまだ組み込まれていないため、現状は返らない。**
+        probe_warning:
+          type: string
+          description: |
+            メタデータ取得時の注意書き（§3.1.1）。処理は続行できたが
+            人の確認が要る場合に入る。例: 開始タイムコードが埋め込まれていない。
+            **画面に表示して人の目に触れさせること。**
+        failure_code:
+          type: string
+          description: 前処理の失敗種別（§4.2）。`UNSUPPORTED_SOURCE` / `PREPROCESS_FAILED`
+        failure_reason:
+          type: string
+          description: |
+            前処理の失敗理由（日本語）。**そのまま画面に表示してよい文言**。
+            非対応の素材を数十GB上げ切ってから落ちる経路があるため、
+            利用者が次に何をすればよいか分かる内容にしてある。
+        failed_at:
+          type: string
+          format: date-time
+        ingest_method: { $ref: '#/components/schemas/IngestMethod' }
+        source_note:
+          type: string
+          description: メール送信元・受領日時・案件番号などの自由記述
+        created_at: { type: string, format: date-time }
+        uploaded_at:
+          type: string
+          format: date-time
+          description: アップロードが完了した時刻。この直後に前処理が起動する（§6.5）
+        ingest_token:
+          type: string
+          description: |
+            搬入トークン（§6.2）。**`status` が `AWAITING_UPLOAD` のときだけ返る。**
+
+            アップロードが済めばトークンは使用済みになり、返す意味が無くなる。
+            不要なタイミングまで返し続けると露出範囲を無意味に広げることになるため、
+            サーバ側で状態を見て出し分けている。
+
+            > 一覧を閲覧できる利用者は、この値でアップロードも行える。
+            > 現時点では許容する判断（内部ユーザーのみが一覧を見られるため）。
+        ingest_token_expires_at:
+          type: string
+          format: date-time
+          description: 搬入トークンの有効期限。`ingest_token` と同じ条件で返る
+
+    AssetList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Asset' }
+        next_cursor: { type: [string, 'null'] }
+
+    # --- 案件 ---
+    Job:
+      type: object
+      required: [job_id, asset_id, kind, status]
+      properties:
+        job_id: { type: string }
+        asset_id: { type: string }
+        kind: { $ref: '#/components/schemas/JobKind' }
+        target_lang:
+          type: [string, 'null']
+          description: 翻訳字幕の対象言語（BCP 47）。CC の場合は null
+        assignee_id:
+          type: [string, 'null']
+          description: |
+            担当者の Cognito `sub`。
+            表示名は変更されうるため sub を保存し、表示名は別途解決する（§7.5）。
+        status: { $ref: '#/components/schemas/JobStatus' }
+        due_date: { type: [string, 'null'], format: date }
+        cues_s3_key: { type: string }
+        created_at: { type: string, format: date-time }
+
+    JobList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Job' }
+        next_cursor: { type: [string, 'null'] }
+
+    CreateJobRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/JobKind' }
+        target_lang: { type: [string, 'null'] }
+        assignee_id: { type: [string, 'null'] }
+        due_date: { type: [string, 'null'], format: date }
+
+    UpdateJobRequest:
+      type: object
+      properties:
+        assignee_id: { type: [string, 'null'] }
+        due_date: { type: [string, 'null'], format: date }
+
+    # --- 字幕本体（§5.6）---
+    SubtitleDocument:
+      type: object
+      description: |
+        S3 に保存される cues.json の構造（§5.6）。
+
+        **SRT 準拠の素朴な構造（開始・終了・テキストのみ）で作らないこと。**
+        後から ARIB 属性を追加できずに破綻する。
+      required: [job_id, fps_num, fps_den, drop_frame, cues]
+      properties:
+        job_id: { type: string }
+        fps_num: { type: integer }
+        fps_den: { type: integer }
+        drop_frame: { type: boolean }
+        start_tc_frame: { type: integer }
+        ffoa_frame: { type: integer }
+        cues:
+          type: array
+          items: { $ref: '#/components/schemas/Cue' }
+
+    Cue:
+      type: object
+      required: [seq, start_frame, end_frame, lines]
+      properties:
+        seq: { type: integer }
+        start_frame:
+          type: integer
+          minimum: 0
+          description: '**整数フレーム。秒では持たない（§3.1）**'
+        end_frame:
+          type: integer
+          minimum: 0
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/CueLine' }
+
+    CueLine:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        speaker:
+          type: [string, 'null']
+          description: |
+            話者ラベル（`SPEAKER_00` 等）。ASR が付けた識別子をそのまま持つ（§5.7）。
+
+            **cue ではなく行に持たせる。** 1つの cue の中で行ごとに話者が変わりうるため
+            （対談・インタビューで発話が短く切り替わる場合、§5.6）。
+
+            画面表示用の名前とは別。ARIB では話者ごとの色分け（`attrs.color`）にも使われる。
+        attrs: { $ref: '#/components/schemas/CueAttrs' }
+
+    CueAttrs:
+      type: object
+      description: |
+        ARIB-24 固有の属性の受け皿（§5.6）。
+        SRT / VTT 書き出し時は無視され、ARIB 書き出し時のみ参照される。
+      properties:
+        ruby:
+          type: array
+          items:
+            type: object
+            required: [base, text]
+            properties:
+              base: { type: string }
+              text: { type: string }
+        color: { type: string }
+        position: { type: string }
+        size: { type: string }
+
+    # --- 搬入 ---
+    CreateIngestTokenRequest:
+      type: object
+      required: [client_name, ingest_method]
+      properties:
+        client_name: { type: string }
+        ingest_method: { $ref: '#/components/schemas/IngestMethod' }
+        source_note: { type: string }
+
+    CreateIngestTokenResponse:
+      type: object
+      required: [token, ingest_page_url, expires_at]
+      properties:
+        token: { type: string }
+        ingest_page_url:
+          type: string
+          format: uri
+          description: |
+            CLIENT はこの URL をメールで送付。
+            INTERNAL は管理画面がそのまま遷移する（利用者はトークンを意識しない）。
+        expires_at: { type: string, format: date-time }
+
+    StartMultipartUploadRequest:
+      type: object
+      required: [filename, content_type, file_size]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        file_size:
+          type: integer
+          description: |
+            パートサイズの決定に使う。
+            S3 の制約はパート最小 5 MiB / 最大 5 GiB、パート数上限 10,000（§6.2）。
+
+    StartMultipartUploadResponse:
+      type: object
+      required: [upload_id, part_size, part_urls]
+      properties:
+        upload_id: { type: string }
+        part_size: { type: integer }
+        part_urls:
+          type: array
+          description: 一括発行せず 50 パート程度ずつ返す（§6.2）
+          items: { $ref: '#/components/schemas/PartUrl' }
+
+    GetMultipartUrlsRequest:
+      type: object
+      required: [upload_id, part_numbers]
+      properties:
+        upload_id: { type: string }
+        part_numbers:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 10000 }
+
+    GetMultipartUrlsResponse:
+      type: object
+      required: [part_urls]
+      properties:
+        part_urls:
+          type: array
+          items: { $ref: '#/components/schemas/PartUrl' }
+
+    PartUrl:
+      type: object
+      required: [part_number, url, expires_at]
+      properties:
+        part_number: { type: integer, minimum: 1, maximum: 10000 }
+        url: { type: string, format: uri }
+        expires_at: { type: string, format: date-time }
+
+    CompleteMultipartUploadRequest:
+      type: object
+      required: [upload_id, parts]
+      properties:
+        upload_id: { type: string }
+        parts:
+          type: array
+          items:
+            type: object
+            required: [part_number, etag]
+            properties:
+              part_number: { type: integer }
+              etag:
+                type: string
+                description: |
+                  PUT レスポンスの ETag ヘッダ。
+                  S3 の CORS で ExposeHeaders に ETag を含めないとブラウザから読めない（§6.2）。
+
+    CompleteMultipartUploadResponse:
+      type: object
+      required: [asset_id, s3_key]
+      properties:
+        asset_id: { type: string }
+        s3_key: { type: string }
+
+    # --- 納品 ---
+    CreateDeliveryTokenRequest:
+      type: object
+      required: [job_id]
+      properties:
+        job_id: { type: string }
+        expires_in_days:
+          type: integer
+          default: 14
+          minimum: 1
+          maximum: 30
+          description: 搬入トークンと異なり 14 日程度を既定とする（§6.3）
+
+    CreateDeliveryTokenResponse:
+      type: object
+      required: [token, delivery_page_url, expires_at]
+      properties:
+        token: { type: string }
+        delivery_page_url:
+          type: string
+          format: uri
+          description: 自社ドメインの短い URL。これをメールで送る（§6.3）
+        expires_at: { type: string, format: date-time }
+
+    DeliveryFile:
+      type: object
+      required: [file_key, format, size_bytes]
+      properties:
+        file_key: { type: string }
+        format: { $ref: '#/components/schemas/DeliveryFormat' }
+        size_bytes: { type: integer }
+        created_at: { type: string, format: date-time }

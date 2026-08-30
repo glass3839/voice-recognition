@@ -1,8 +1,37 @@
 {
+  "files.exclude": {
+    "**/.git": true,
+    "**/.svn": true,
+    "**/.hg": true,
+    "**/.DS_Store": true,
+    "**/Thumbs.db": true,
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true,
+    "**/__tests__": true,
+    "**/__init__.py": true,
+  },
   "cSpell.words": [
     "amazonwebservices",
+    "awslambdaric",
+    "binfmt",
+    "charliermarsh",
     "dbaeumer",
+    "dbfs",
+    "deinterlace",
+    "Deinterlacer",
     "esbenp",
-    "trixie"
+    "FFOA",
+    "ffprobe",
+    "moby",
+    "presign",
+    "pycache",
+    "pytest",
+    "QVBR",
+    "timecode",
+    "tmcd",
+    "trixie",
+    "venv",
+    "ZEROBASED"
   ]
 }

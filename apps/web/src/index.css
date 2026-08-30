@@ -1,111 +1,156 @@
+/* Tailwind CSS v4。設定ファイルではなくここから読み込む。 */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * 配色は z.delete/webapp を踏襲する。
+ * ダーク基調（slate）＋シアンのアクセント。パネルは半透明＋ぼかし。
+ *
+ * この画面は常時ダークで運用するため、:root にダークの値を直接置く。
+ * 明るいテーマへ切り替える要件が出た時点で :root と .dark を分ける。
+ */
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  --radius: 1.25rem;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  /* 背景・文字 */
+  --background: #0f172a; /* slate-900 */
+  --foreground: #f8fafc; /* slate-50 */
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* パネル。背景がうっすら透けることで奥行きを出す */
+  --card: rgb(30 41 59 / 0.85); /* slate-800 / 85% */
+  --card-foreground: #f8fafc;
+  --popover: #1e293b;
+  --popover-foreground: #f8fafc;
 
-  @media (max-width: 1024px) {
-    font-size: 16px;
+  /* アクセント。主要な操作と進捗に使う */
+  --primary: #22d3ee; /* cyan-400 */
+  --primary-foreground: #0f172a;
+  --accent: #22d3ee;
+  --accent-foreground: #0f172a;
+
+  --secondary: rgb(51 65 85 / 0.7); /* slate-700 */
+  --secondary-foreground: #e2e8f0;
+
+  /* 補足情報。本文より一段落とす */
+  --muted: rgb(51 65 85 / 0.5);
+  --muted-foreground: #94a3b8; /* slate-400 */
+
+  /* エラー */
+  --destructive: #f87171; /* red-400 */
+  --destructive-foreground: #450a0a;
+
+  --border: rgb(148 163 184 / 0.25);
+  --input: rgb(148 163 184 / 0.3);
+  --ring: rgb(34 211 238 / 0.45);
+
+  /* 状態表示。進行中は amber、完了は emerald */
+  --warning: #f59e0b;
+  --success: #34d399;
+
+  --chart-1: #22d3ee;
+  --chart-2: #f59e0b;
+  --chart-3: #a78bfa;
+  --chart-4: #34d399;
+  --chart-5: #f87171;
+
+  --sidebar: #1e293b;
+  --sidebar-foreground: #f8fafc;
+  --sidebar-primary: #22d3ee;
+  --sidebar-primary-foreground: #0f172a;
+  --sidebar-accent: rgb(51 65 85 / 0.7);
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: rgb(148 163 184 / 0.25);
+  --sidebar-ring: rgb(34 211 238 / 0.45);
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: 'Geist Variable', 'Noto Sans JP', sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    /* 背景の淡い光。参照アプリと同じく2箇所から差し込む */
+    background-image:
+      radial-gradient(circle at 15% 25%, rgb(34 211 238 / 0.18), transparent 45%),
+      radial-gradient(circle at 85% 75%, rgb(245 158 11 / 0.15), transparent 45%);
+    background-attachment: fixed;
+    min-height: 100vh;
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-}
-
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
-}
-
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
-}
-
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+/*
+ * Amplify UI（サインイン画面）を同じ配色に寄せる。
+ * Amplify は独自の CSS 変数で色を決めるため、そこへ値を渡す。
+ */
+[data-amplify-theme] {
+  --amplify-colors-background-primary: transparent;
+  --amplify-colors-background-secondary: rgb(30 41 59 / 0.85);
+  --amplify-colors-font-primary: #f8fafc;
+  --amplify-colors-font-secondary: #94a3b8;
+  --amplify-colors-border-primary: rgb(148 163 184 / 0.25);
+  --amplify-colors-brand-primary-80: #22d3ee;
+  --amplify-colors-brand-primary-90: #06b6d4;
+  --amplify-colors-brand-primary-100: #0891b2;
+  --amplify-components-button-primary-color: #0f172a;
+  --amplify-components-authenticator-router-background-color: rgb(30 41 59 / 0.85);
+  --amplify-components-authenticator-router-border-color: rgb(148 163 184 / 0.25);
+  --amplify-components-fieldcontrol-color: #f8fafc;
+  --amplify-components-fieldcontrol-border-color: rgb(148 163 184 / 0.3);
+  --amplify-radii-medium: 0.75rem;
+  --amplify-radii-large: 1.25rem;
 }

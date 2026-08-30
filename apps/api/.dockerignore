@@ -1,0 +1,25 @@
+# コンテナイメージのビルドコンテキストから除外するもの。
+#
+# **このファイルが無いと .venv（117MB）が丸ごと Docker デーモンへ送られる。**
+# CDK の fromImageAsset には exclude オプションがあったが、あれは CDK が
+# ステージングする際の仕組みで、scripts/push-image.mjs の docker build には効かない。
+#
+# Dockerfile は `COPY src/` しかしないため、除外しても成果物は変わらない。
+# 変わるのはビルドの所要時間だけ。
+
+# uv が作る仮想環境。イメージ内では pip install し直すため不要
+.venv
+
+# テストコードはイメージに入れない
+tests
+
+# Python の中間生成物
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+
+# ツールのキャッシュ
+.ruff_cache
+.pytest_cache
+.mypy_cache
